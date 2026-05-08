@@ -216,3 +216,14 @@ __marimo__/
 
 # Streamlit
 .streamlit/secrets.toml
+
+# === Project specific ===
+# DACON 대회 데이터 (재배포 금지)
+open/
+# EDA / 모델 산출물
+eda_out/
+*.png
+# 제출 파일
+submission*.csv
+# 합쳐진 데이터 캐시
+*_all.csv
