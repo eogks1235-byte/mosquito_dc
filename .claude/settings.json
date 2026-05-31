@@ -1,0 +1,9 @@
+{
+  "permissions": {
+    "allow": [
+      "Bash(python predict_candidates_boundary.py --source stack --cap 3)",
+      "Bash(python compare_submissions.py)",
+      "Bash(python -X utf8 predict_stack_pseudo.py)"
+    ]
+  }
+}
