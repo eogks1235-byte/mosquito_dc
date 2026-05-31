@@ -1,131 +1,168 @@
-# 모기 대회 점수 진행 기록 (2026-05-30 세션)
+# 점수 진행 기록 — 2일 총력전 (2026-05-30 ~ 2026-05-31)
 
-**최종 PB 0.7008** (baseline 0.6738 → **+0.0270**, 1등 0.7022 대비 -0.0014)
+**최종 PB 0.7030** (baseline 0.6738 → **+0.0292**, 1등 0.7033까지 gap -0.0003)
 
-시각화: `score_journey_pb.png`, `score_journey_oof_pb.png`, `score_journey_transfer.png`
+시각화: `score_journey_pb.png`, `score_journey_oof_pb.png`, `score_journey_transfer.png`, `v_xy2_variants.png`
 
 ---
 
-## 1. 점수 변화 한눈에
+## 1. PB 진행 한눈에
 
-| 시기 | 접근 | OOF | PB | 전이율 |
+![PB 진행](score_journey_pb.png)
+
+| 시기 | 카테고리 | OOF | PB | 전이율 |
 |---|---|---|---|---|
 | 시작 | best (c15_c15) | 0.6619 | 0.6738 | +0.0119 |
-| 1단계 | greedy 블렌딩 | ~0.665 | 0.677~0.679 | +0.014 평균 |
-| 2단계 | Powell affine + 음수 weight | ~0.668 | 0.681~0.685 | +0.016 평균 |
-| 3단계 | L2 iterate | 0.668~0.669 | 0.681~0.688 | 변동 |
-| **4단계** | **v_xy2 도입** | **0.672~0.680** | **0.698~0.701** | **+0.023 평균** |
+| Day 1 초반 | greedy 계열 | ~0.665 | 0.677~0.679 | +0.014 |
+| Day 1 중반 | Powell affine + 음수 | ~0.668 | 0.681~0.685 | +0.016 |
+| **Day 1 후반: v_xy2 도입** | **PINN** | **0.6724** | **0.6982** | **+0.026** |
+| Day 1 끝 (safe_powell) | v_xy2 + 보수 blend | 0.6767 | 0.7008 | +0.0241 |
+| Day 2: 4-seed avg | safe + v_xy2_avg4 swap | 0.6767 | 0.7018 | +0.0251 |
+| Day 2: 멀티 변형 | middle / push / L2 | 0.679~0.681 | 0.7012~0.7018 | +0.022 |
+| **Day 2: 7-variant swap** | **safe + v_xy2_avg7 pure** | **0.6787** | **0.7030** | **+0.0243** |
 
-**핵심 점프**: 0.6814 → **0.6982** (단일 v_xy2 한 방에 +0.0168)
+**핵심 점프**:
+- **Day 1: 0.6814 → 0.6982** (v_xy2 도입, +0.0168)
+- **Day 2: 0.7018 → 0.7030** (7-variant swap, +0.0012)
 
 ---
 
-## 2. 이전 vs 이후 — 무엇이 달랐나
+## 2. Day 1: v_xy2 도입의 결정적 한 방
 
-### 이전 (PB 0.68 정체기)
+### 정체기 (PB 0.68)
 
 기존 파이프라인:
-1. **27 물리 후보뱅크**: 손으로 설계한 Frenet/jerk 외삽 (CA 위에 par/perp/jerk 계수 다양화)
-2. **AttnGRU selector**: 27 후보 중 softmax weighted blend
-3. **LGBM stacking**: 여러 모델 OOF 위에 메타러너
-4. **Boundary correction MLP**: 1cm 경계 근처 미세 보정 (cap 6mm, Frenet local)
-5. **Greedy / Powell affine 블렌딩**: 여러 모델 가중평균 (음수 weight 포함)
+1. 27 물리 후보뱅크 + AttnGRU selector
+2. LGBM stacking
+3. boundary 보정 MLP
+4. Powell affine 블렌딩
 
-**한계**: 모든 모델이 비슷한 inductive bias (물리 외삽 + 선형 보정) → 앙상블이 saturated. OOF 0.66~0.67, PB 0.68 천장.
+**한계**: 모든 모델이 비슷한 inductive bias → 앙상블 saturated. PB 0.68 천장.
 
-### 이후 (PB 0.70 돌파)
+### v_xy2 (HyperPhysics_xy2) 도입
 
-추가된 것: **v_xy2 (HyperPhysics_xy2)** — `[LB_0.699+] 물리학 기반 추론 모델.ipynb`에서 가져온 **물리 정보 인코딩 NN**.
+**`[LB_0.699+] 물리학 기반 추론 모델.ipynb`** 발견 + 적용.
 
-**v_xy2가 기존 모델과 근본적으로 다른 점:**
-
+핵심 차이:
 | 측면 | 기존 모델 | v_xy2 |
 |---|---|---|
-| 손실 | L1 / L2 거리 | **Soft-hit loss** (1.3cm 시그모이드 surrogate) ← 지표 직접 최적화 |
-| 입력 표현 | 11점 raw 좌표 | **24-dim 물리 feature** (Frenet local 속도/가속/jerk + theta dynamics) |
-| 회전 | 항상 적용 | **회전 게이트** (theta>1.087 AND speed>0.034일 때만 = 사케이드만) |
-| 미래 외삽 | 선형 (CA, jerk) | **Rodrigues 회전 + EMA 속도 감쇠** (학습 가능한 α, β) |
-| 데이터 | 11점 고정 | **슬라이딩 윈도우 증강** (w∈[3,11], 등속 외삽 padding) |
-| 어려운 케이스 | 균등 | **theta 5배 oversample** (급회전 강조) |
-| 불확실성 | 점 추정 | **NLL with log_var** (가우시안 헤테로스케다스틱) |
-| 초기화 | 랜덤 | **Prior-biased layer** (출력이 물리 prior에서 출발) |
-| Multi-task | 단일 (+80ms만) | **t=4..10, 12 모두** supervision (다중 타임스텝) |
+| 손실 | L1 / L2 | **Soft-hit loss** (1cm 시그모이드 surrogate) |
+| 입력 | 11점 raw | **24-dim Frenet local 물리 feature** |
+| 회전 | 항상 | **회전 게이트** (theta>1.087 AND speed>0.034일 때만) |
+| 미래 외삽 | 선형 | **Rodrigues 회전 + EMA 속도 감쇠** |
+| 데이터 | 11점 고정 | **Sliding window** (w∈[3,11], 등속 padding) |
+| 어려운 케이스 | 균등 | **theta 5x oversample** |
+
+**결과**: 단독 OOF 0.6724 → PB 0.6982 (+0.0168)
 
 ---
 
-## 3. 왜 v_xy2가 점수를 수직상승시켰나 — 이론
+## 3. Day 2: 7-variant 앙상블
 
-### 이론 1: 새로운 inductive bias = 진짜 다양성
+### v_xy2 7-variant 학습
 
-기존 27 물리후보 + boundary MLP는 모두 **선형 Taylor 외삽 + 선형 보정** 패턴. v_xy2는 **회전 게이트 + EMA + Rodrigues 비선형 동역학**으로 완전히 다른 구조. 앙상블에 진짜 새 정보를 추가 → blend 전체 ceiling 상승.
+![v_xy2 7-variant](v_xy2_variants.png)
 
-### 이론 2: 지표 직접 최적화
-
-기존 모델은 L1/L2 → 가능성 분포의 **평균**(다봉이면 봉 사이 계곡으로 떨어짐). v_xy2의 soft-hit loss는 **1cm 공 안의 확률**을 직접 최대화 → 모드(densest mode)로 commit. 한 점 commit이 metric의 핵심.
-
-### 이론 3: 사케이드 vs 순항 분리
-
-`rotation_gate = sigmoid((theta-1.087)*10) * sigmoid((speed-0.034)*200)` — 큰 회전 + 충분한 속도일 때만 rotation 적용. **사케이드(saccadic turn)를 명시적으로 모델링**해서, 순항 구간은 거의 등속/등가속, 사케이드 구간은 회전 보정. 우리 보정기(disagreement MLP)가 못 잡은 regime-specific 신호를 잡음.
-
-### 이론 4: 데이터 증강 (10x 효과)
-
-슬라이딩 윈도우 w∈[3,11]로 짧은 조각도 학습. 빠진 부분은 **시작 속도로 등속 역외삽 padding**. 다중 target (t=4,5,...,10,12) → 1 sample이 ~8개 학습 페어. 10000 sample이 ~50만 페어로 증폭. CPU에서도 다양한 motion pattern 학습 가능.
-
-### 이론 5: 다중 시드 평균 (variance 감소)
-
-v_xy2 단독 OOF 0.6724. v_xy2_s7 (seed 7) OOF 0.6736. 평균 → variance 감소, 일관성 증가. blend의 핵심 멤버로 사용.
-
----
-
-## 4. 최종 블렌드 (safe_powell) 구성
-
-`submission_safe_powell.csv` (OOF 0.6767, PB 0.7008)
-
-| 멤버 | weight | 역할 |
+| variant | 차이 | OOF |
 |---|---|---|
-| v_xy2_avg | **+0.682** | 지배적 (메인 신호) |
-| candidates_boundary | **-0.130** | systematic bias 빼기 |
-| best (c15_c15) | +0.123 | 보수적 boundary 보정 |
-| v_xy2_s7 | +0.106 | variance 줄이기 |
-| v_xy2 | +0.082 | variance 줄이기 |
-| candidates_boundary_heavyaug | +0.043 | 다양성 |
-| candidates_boundary_v10 | +0.037 | 다양성 |
-| stack_gt2 | -0.024 | (외부 GT 정보, 작은 weight) |
-| boundary_disagree_softhit | +0.024 | 미세 조정 |
-| candidates_boundary_stack_c15 | +0.024 | 미세 조정 |
+| v_xy2 (seed=42) | 기본 | 0.6724 |
+| v_xy2_s7 | seed=7 | 0.6736 |
+| v_xy2_s17 | seed=17 | **0.6747** |
+| v_xy2_s23 | seed=23 | 0.6731 |
+| v_xy2_s999 | seed=999 | 0.6734 |
+| **v_xy2_hp1** | sh_k=600, sh_thr=0.0105 (sharper) | **0.6754** (단독 최고) |
+| **v_xy2_distill** | α=0.7 self-distillation | 0.6749 |
 
-**핵심 패턴**: v_xy2 계열 75% + 음수 weight로 systematic boundary 보정. **보수적 weights**가 공격적 Powell보다 PB 전이가 훨씬 좋음 (보수 +0.024 vs 공격 +0.020).
+핵심: 각 variant가 다른 에러 패턴 → 평균(`v_xy2_avg7`) variance 감소
+
+### Self-Distillation 효과
+
+**원리**: 앙상블 OOF를 soft target으로 단일 v_xy2 학습
+```
+target = α × Y + (1-α) × ensemble_OOF,   α=0.7
+```
+
+**결과**: distill 단독 OOF **0.6749** — 5개 시드보다 강함. 앙상블 지식이 단일 모델에 압축됨.
+
+### 핵심 발견: 순수 swap > L2 Powell search
+
+| 시도 | OOF | \|w\| | PB | transfer |
+|---|---|---|---|---|
+| safe_powell (Day 1 끝) | 0.6754 | 1.319 | 0.7008 | +0.0254 |
+| safe + v_xy2_avg4 swap | 0.6767 | 1.319 | 0.7018 | +0.0251 |
+| middle (L2 search) | 0.6792 | 1.18 | 0.7012 | +0.0220 |
+| push (더 공격 Powell) | 0.6801 | 1.50 | 0.7014 | +0.0213 |
+| final_morning_v1 (L2) | 0.6796 | 1.246 | 0.7018 | +0.0222 (overfit!) |
+| **safe + v_xy2_avg7 swap (최종)** | **0.6787** | **1.319 (동일)** | **0.7030** | **+0.0243** |
+
+**교훈**:
+- L2 search로 OOF +0.003 짜내도 PB transfer 떨어짐 (OOF overfit)
+- **검증된 weights 구조 유지 + main member만 swap**이 transfer 보존
 
 ---
 
-## 5. 더 끌어올릴 길 (다음 시도 거리)
+## 4. 전이율 분석
 
-1. **v_xy2 더 많은 seed 평균** (현재 2개 → 5+개) — variance 추가 감소 +0.001~0.002
-2. **v_xy2 하이퍼파라미터 튜닝**: theta_thr, speed_thr, sh_thr/sh_k 변동
-3. **v_xy2를 더 긴 epoch 학습** (25 → 50+) — 수렴 완전화
-4. **GPU 학습**: 더 큰 모델, 더 다양한 fold 분할
-5. **Multi-architecture**: v_xy2 + 다른 물리 정보 NN (예: Neural ODE 노트북 응용)
-6. **Boundary 보정을 v_xy2 출력 위에 학습** — 잔차 미세 보정 layer
+![전이율 막대](score_journey_transfer.png)
+
+카테고리별 평균 전이율:
+- greedy: +0.0138
+- Powell affine: +0.0162
+- v_xy2 도입: +0.0233
+- ensemble (Day 2): +0.0220
+
+**전이율은 |w| 작을수록 + 단순 swap일수록 높음.** 공격적 weights로 OOF 짜낸 변형들은 transfer 떨어지는 패턴.
+
+![OOF vs PB](score_journey_oof_pb.png)
+
+대각선은 transfer +0.020 / +0.025 기준선. v_xy2 + 보수적 ensemble이 가장 위쪽.
 
 ---
 
-## 6. 코드 정리
+## 5. 5가지 핵심 교훈 (다음 대회용)
 
-`cleanup.py` 실행 완료. 남은 핵심 파일:
+### 1. 카테고리 점프
 
-**스크립트 (15개):**
-- `last_shot.py` — 최종 blend 생성
-- `cleanup.py`, `score_journey.py` — 정리/분석
-- `run_v_xy2.py`, `run_v_xy2_s7.py` — v_xy2 학습 (multi-seed)
-- `utils_nn.py`, `utils_enriched.py` — 공통 유틸
-- `predict_candidates.py`, `predict_candidates_boundary.py` — 기존 boundary 파이프라인
-- `predict_candidates_v9/v10/v10_full/heavyaug/protoselect.py` — boundary 변형 멤버
-- `predict_stack.py`, `predict_stack_gt2.py` — stacking
-- `predict_boundary_disagree.py` — disagreement 보정
-- `merge_data.py`, `eda.py` — 데이터 처리
+점진적 변형(후처리, 가중치 튜닝)이 정체기면 = **새 카테고리 시도 신호**.
 
-**CSV (25개):** 12 멤버 train_pred + submission + 최종 safe_powell
+이번 대회: Day 1 정체기에 후처리만 짜내다가, **v_xy2 (다른 카테고리 = PINN)** 도입에서 0.6814 → 0.6982 한 방.
 
-**노트북 (4개):** Baseline, PB_0.6822 공유, Neural ODE, **v_xy2 (LB 0.699+)**
+### 2. 손실-지표 정렬 + sharper 변형
 
-**아카이브 (`archive/`):** 실험 실패 스크립트, leak 검사, 시도된 변형, TimesNet/PatchTST/TCN/GT-NN, regime calib, kNN smooth, 이전 iter 변형 등 모두 보존됨 (필요시 복원 가능)
+평가 지표 0/1 (hit@1cm) → L1/L2 학습은 평균 추정 → 다봉에서 계곡 함정.
+
+**Soft-hit loss**: `sigmoid(-(d - thr) * k)`
+- 원본: thr=1.3cm, k=408
+- **hp1: thr=1.05cm, k=600** (1cm에 더 가까이, 더 sharp) → OOF 단독 최고
+
+### 3. 다양성 합주 (multi-variant)
+
+5 seeds + 1 hp tuning + 1 distillation = 7-variant. 각 다른 에러 패턴 → 평균(`v_xy2_avg7`) variance 감소.
+
+### 4. Self-Distillation으로 앙상블 지식 압축
+
+앙상블 OOF를 soft target → 단일 모델이 앙상블 지식 흡수.
+이번 대회: α=0.7 → distill 단독 OOF 0.6749 (단일 최고권).
+
+### 5. 순수 멤버 swap > L2 search
+
+**transfer rate 보존**이 PB 상승의 핵심.
+- L2 search → OOF overfit, transfer 떨어짐
+- 검증된 weights 구조 유지 + main member만 swap → transfer 그대로
+
+이번 대회 최종 한 방: `safe_powell` weights에서 `v_xy2_avg4 → v_xy2_avg7` 1:1 swap.
+|w|=1.319 그대로 유지 → PB 0.7018 → 0.7030.
+
+---
+
+## 6. 마무리
+
+**총 PB 상승: +0.0292** (baseline 0.6738 → 0.7030)
+**1등 0.7033까지 gap: -0.0003**
+
+거의 잡았지만 한 끗 차이. 시간이 조금 더 있었다면:
+- v_xy2 시드 1-2개 추가 → variance 추가 감소
+- sh_k 값 sweep 더 진행 → 더 좋은 hyperparameter 발견
+- 다른 hp1 variant (sh_thr 변형 등) 추가
+
+그래도 이번 대회에서 발견한 **5가지 핵심 교훈은 `THEORY_GUIDE.md`와 메모리에 영구 저장됨** → 다음 대회 더 좋은 출발 가능.
